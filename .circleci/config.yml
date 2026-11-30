@@ -34,7 +34,7 @@ jobs:
             sudo chmod +x /usr/sbin/policy-rc.d
             export DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
             sudo apt update
-            sudo apt install -y debootstrap btrfs-progs qemu-utils util-linux curl rsync parted kpartx dosfstools
+            sudo apt install -y debootstrap btrfs-progs qemu-utils util-linux curl rsync parted kpartx dosfstools qemu-system-x86 ovmf genisoimage openssh-client pamtester
             chmod +x .circleci/scripts/disk-utils.sh
 
       - run:
@@ -49,8 +49,7 @@ jobs:
             sudo rm -rf "$DEBOOT_DIR"
             sudo mkdir -p "$DEBOOT_DIR"
             sudo debootstrap --arch=amd64 --variant=minbase --include=ca-certificates "$RELEASE" "$DEBOOT_DIR" https://deb.debian.org/debian
-            printf "options timeout:1 attempts:1\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 119.29.29.29\nnameserver 223.5.5.5\nnameserver 2001:4860:4860::8888\n" | sudo tee "$DEBOOT_DIR/etc/resolv.conf"
-            mount_virtual_filesystems "$DEBOOT_DIR"
+            mount_virtual_filesystems "$DEBOOT_DIR" private-run
             sudo tee "$DEBOOT_DIR/usr/sbin/policy-rc.d" > /dev/null \<<'EOF'
             #!/bin/sh
             exit 101
@@ -124,29 +123,35 @@ jobs:
             source .circleci/scripts/disk-utils.sh
             
             DEBOOT_DIR=/tmp/debootstrap-root
-            init_and_setup_loop "<< parameters.debian_release >>" "<< parameters.boot_mode >>" || \
-              error_cleanup "$LOOP_DEV"
-
-            umount_virtual_filesystems "$DEBOOT_DIR" || true
-            # 挂载根分区
-            mount_root_filesystem "$MOUNT_DIR"
-
+            umount_virtual_filesystems "$DEBOOT_DIR"
+            assert_tree_unmounted "$DEBOOT_DIR"
             if [ -z "$(ls -A "$DEBOOT_DIR")" ]; then
               echo "错误: $DEBOOT_DIR 是空的，同步终止" >&2
               exit 1
             fi
 
-            # 复制系统文件
-            sudo rsync -aHAX --numeric-ids --sparse --delete "$DEBOOT_DIR"/ "$MOUNT_DIR"/
+            init_and_setup_loop "<< parameters.debian_release >>" "<< parameters.boot_mode >>" || \
+              error_cleanup "$LOOP_DEV"
 
-            mount_virtual_filesystems "$MOUNT_DIR"
+            # 挂载根分区
+            mount_root_filesystem "$MOUNT_DIR"
+
+            # 复制系统文件
+            sudo rsync -aHAX --one-file-system --numeric-ids --sparse --delete "$DEBOOT_DIR"/ "$MOUNT_DIR"/
+
+            mount_virtual_filesystems "$MOUNT_DIR" private-run
 
             # 配置云初始化
             sudo truncate -s 0 "$MOUNT_DIR/etc/machine-id" || true
             sudo rm -f "$MOUNT_DIR/var/lib/dbus/machine-id" || true
             sudo rm -f "$MOUNT_DIR/var/lib/systemd/random-seed" || true
+            sudo install -m 0755 .circleci/scripts/dns-fallback "$MOUNT_DIR/etc/resolvconf/update.d/00-dns-fallback"
+            sudo ln -sfn /run/resolvconf/fallback "$MOUNT_DIR/etc/resolvconf/resolv.conf.d/tail"
+            # resolvconf 安装时会备份构建机的 DNS，镜像不继承该备份。
+            sudo rm -f "$MOUNT_DIR/etc/resolvconf/resolv.conf.d/original"
             sudo bash .circleci/scripts/apply-configs.sh "$MOUNT_DIR"
             sudo chroot "$MOUNT_DIR" /bin/bash -c "cloud-init clean --logs --seed" || true
+            sudo chroot "$MOUNT_DIR" /bin/bash -e < .circleci/scripts/check-dns.sh
 
             # 配置 fstab
             NEW_UUID=$(sudo blkid -s UUID -o value "$ROOT_DEV")
@@ -177,29 +182,20 @@ jobs:
             init_and_setup_loop "<< parameters.debian_release >>" "<< parameters.boot_mode >>" || \
               error_cleanup "$LOOP_DEV"
 
+            trap 'cleanup_all "$LOOP_DEV" "$MOUNT_DIR"' EXIT
             # 挂载文件系统
             mount_root_filesystem "$MOUNT_DIR"
             mount_efi_filesystem "$MOUNT_DIR"
             mount_virtual_filesystems "$MOUNT_DIR"
-            printf "options timeout:1 attempts:1\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 119.29.29.29\nnameserver 223.5.5.5\nnameserver 2001:4860:4860::8888\n" | sudo tee "$MOUNT_DIR/etc/resolv.conf"
             sudo mkdir -p "$MOUNT_DIR/boot"
 
             # 安装 GRUB
-            if sudo chroot "$MOUNT_DIR" /bin/bash -c "command -v grub-install >/dev/null 2>&1"; then
-              if [ "$BOOT_MODE" = "bios-uefi" ]; then
-                sudo chroot "$MOUNT_DIR" /bin/bash -c \
-                  "grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=debian --removable --recheck; \
-                   grub-install --target=i386-pc --recheck --boot-directory=/boot $LOOP_DEV; \
-                   update-grub"
-              else
-                sudo chroot "$MOUNT_DIR" /bin/bash -c \
-                  "grub-install --target=i386-pc --recheck --boot-directory=/boot $LOOP_DEV; \
-                   update-grub"
-              fi
-            else
-              echo "grub-install 不可用" >&2
-              error_cleanup "$LOOP_DEV" "$MOUNT_DIR"
+            if [ "$BOOT_MODE" = "bios-uefi" ]; then
+              mountpoint -q "$MOUNT_DIR/boot/efi"
+              sudo chroot "$MOUNT_DIR" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=debian --removable --recheck
             fi
+            sudo chroot "$MOUNT_DIR" grub-install --target=i386-pc --recheck --boot-directory=/boot "$LOOP_DEV"
+            sudo chroot "$MOUNT_DIR" update-grub
 
             # --- 校验步骤开始 ---
             echo ">>> 正在校验分区布局 (lsblk):"
@@ -214,6 +210,7 @@ jobs:
 
             # 清理
             cleanup_all "$LOOP_DEV" "$MOUNT_DIR"
+            trap - EXIT
             sudo rmdir "$MOUNT_DIR" || true
 
       - run:
@@ -233,6 +230,18 @@ jobs:
             ln -f "$QCOW2_FINAL" "$QCOW2_LATEST"
             ls -lh "$QCOW2_FINAL" "$QCOW2_LATEST"
             qemu-img info "$QCOW2_FINAL"
+
+      - run:
+          name: 验证镜像启动及 root 登录
+          command: |
+            set -euo pipefail
+            RELEASE=<< parameters.debian_release >>
+            BOOT_MODE=<< parameters.boot_mode >>
+            IMAGE="debian-${RELEASE}-btrfs-${BOOT_MODE}-latest.qcow2"
+            bash .circleci/scripts/check-boot.sh "$IMAGE" bios
+            if [ "$BOOT_MODE" = "bios-uefi" ]; then
+              bash .circleci/scripts/check-boot.sh "$IMAGE" uefi
+            fi
 
       - run:
           name: 上传到 GitHub Release

@@ -1,0 +1,22 @@
+#!/bin/sh
+# resolvconf 持锁执行 update.d，当前目录是各接口提交的 DNS 记录目录。
+set -eu
+
+tail_file=/run/resolvconf/fallback
+records=$(/usr/lib/resolvconf/list-records)
+# list-records 返回的接口记录名不包含空格；只使用 resolvconf 选中的记录。
+set -f
+set -- $records /etc/resolvconf/resolv.conf.d/head /etc/resolvconf/resolv.conf.d/base
+for record do
+    if [ -f "$record" ] && grep -Eq '^[[:space:]]*nameserver[[:space:]]+[^#;[:space:]]' "$record"; then
+        : > "$tail_file"
+        exit 0
+    fi
+done
+
+cat > "$tail_file" <<'EOF'
+options timeout:1 attempts:2
+nameserver 1.0.0.1
+nameserver 8.8.4.4
+nameserver 2606:4700:4700::1001
+EOF

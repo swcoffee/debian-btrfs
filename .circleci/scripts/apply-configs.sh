@@ -41,23 +41,10 @@ write_files:
       PermitRootLogin prohibit-password
       PasswordAuthentication no
       PubkeyAuthentication yes
-  - path: /etc/resolv.conf
-    owner: root:root
-    permissions: '0444'
-    content: |
-      options timeout:1 attempts:1
-      nameserver 1.1.1.1
-      nameserver 2606:4700:4700::1111
-      nameserver 100.100.2.136
-      nameserver 8.8.8.8
-      nameserver 119.29.29.29
-      nameserver 223.5.5.5
-      nameserver 2001:4860:4860::8888
 
 runcmd:
   - [ systemctl, daemon-reload ]
   - [ systemctl, restart, ssh ]
-  - [ chattr, +i, /etc/resolv.conf ]
 
 EOF
 

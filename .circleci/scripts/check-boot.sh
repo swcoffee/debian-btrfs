@@ -1,0 +1,76 @@
+#!/bin/bash
+# 从发行 qcow2 启动，写入只发生在 QEMU 的临时快照里。
+set -euo pipefail
+
+image=${1:?missing qcow2 image}
+firmware=${2:?missing firmware mode}
+work=$(mktemp -d)
+vm_pid=
+cleanup() {
+  if [[ -n "$vm_pid" ]]; then
+    kill "$vm_pid" 2>/dev/null || true
+    wait "$vm_pid" 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+printf 'instance-id: ci-%s\nlocal-hostname: boot-check\n' "$firmware" > "$work/meta-data"
+printf '#cloud-config\npackage_update: false\npackages: []\nssh_authorized_keys:\n  - %s\n' \
+  "$(cat "$work/key.pub")" > "$work/user-data"
+genisoimage -quiet -output "$work/seed.iso" -volid cidata -joliet -rock \
+  "$work/meta-data" "$work/user-data"
+
+accel=tcg
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
+args=(-machine pc -accel "$accel" -m 768 -smp 2 -display none -monitor none
+      -serial "file:$work/serial.log" -no-reboot -boot order=c
+      -drive "file=$image,format=qcow2,if=virtio,snapshot=on"
+      -drive "file=$work/seed.iso,format=raw,if=virtio,readonly=on"
+      -nic user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:2222-:22)
+case "$firmware" in
+  bios) ;;
+  uefi)
+    cp /usr/share/OVMF/OVMF_VARS.fd "$work/vars.fd"
+    args+=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd
+           -drive "if=pflash,format=raw,unit=1,file=$work/vars.fd")
+    ;;
+  *) echo "未知固件: $firmware" >&2; exit 1 ;;
+esac
+
+qemu-system-x86_64 "${args[@]}" &
+vm_pid=$!
+ssh_cmd=(ssh -F /dev/null -p 2222 -i "$work/key" -o IdentitiesOnly=yes
+         -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=5
+         -o ServerAliveCountMax=2 -o StrictHostKeyChecking=accept-new
+         -o "UserKnownHostsFile=$work/known_hosts" root@127.0.0.1)
+deadline=$((SECONDS + 420))
+until "${ssh_cmd[@]}" true </dev/null 2>"$work/ssh.log"; do
+  if ! kill -0 "$vm_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+    cat "$work/ssh.log" >&2
+    tail -n 60 "$work/serial.log" >&2 || true
+    exit 1
+  fi
+  sleep 3
+done
+
+# 通过已注入的密钥检查实际根分区、固件和密码状态。
+"${ssh_cmd[@]}" "bash -se -- $firmware" <<'GUEST'
+test "$(id -u)" = 0
+test "$(findmnt -n -o FSTYPE /)" = btrfs
+test "$(findmnt -n -o FSROOT /)" = /@
+if [[ $1 == uefi ]]; then test -d /sys/firmware/efi; else test ! -d /sys/firmware/efi; fi
+test "$(LC_ALL=C passwd -S root | cut -d' ' -f2)" = L
+GUEST
+
+# 在一次性快照内调用 Debian 控制台 login 使用的 PAM 服务。
+"${ssh_cmd[@]}" 'cat > /run/ci-pamtester && chmod 0700 /run/ci-pamtester' < "$(command -v pamtester)"
+"${ssh_cmd[@]}" 'bash -se' <<'GUEST'
+if output=$(printf '\n' | LC_ALL=C /run/ci-pamtester -I tty=tty1 login root authenticate 2>&1); then
+  echo '控制台 PAM 接受了 root 空密码' >&2
+  exit 1
+fi
+grep -Fqi 'Authentication failure' <<< "$output" || { echo "$output" >&2; exit 1; }
+GUEST
+echo "$firmware: 已验证 Btrfs 根分区、root 密钥登录和控制台空密码拒绝"

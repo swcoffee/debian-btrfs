@@ -37,10 +37,10 @@
 
 ## 📥 镜像下载
 
-[**👉 点击前往 Releases 页面查看全部版本**](https://github.com/longsays/debian-btrfs/releases)
+[**👉 点击前往 Releases 页面查看全部版本**](https://github.com/swcoffee/debian-btrfs/releases)
 
-- [**📦 直接下载最新 BIOS 镜像**](https://github.com/longsays/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-latest.qcow2)
-- [**📦 直接下载最新 UEFI 镜像**](https://github.com/longsays/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-uefi-latest.qcow2)
+- [**📦 直接下载最新 BIOS 镜像**](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-latest.qcow2)
+- [**📦 直接下载最新 UEFI 镜像**](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-uefi-latest.qcow2)
 
 ---
 
@@ -70,6 +70,9 @@ ssh_authorized_keys:
 ## 🏁 快速上手 (必看)
 
 默认用户 `root`。
+
+DNS 默认采用 DHCP 下发的地址或静态接口配置中的 `dns-nameservers`。两者都没有提供 DNS 时，镜像依次使用 `1.0.0.1`、`8.8.4.4` 和 `2606:4700:4700::1001`，并应用 `options timeout:1 attempts:2`。收到接口提供的 DNS 后，系统自动移除这组备用地址。
+
 > **💡 提示：** 首次通过 SSH 密钥登录后，建议执行 `passwd` 为 `root` 设置密码，以便后续通过阿里云 VNC 控制台管理。
 
 由于是滚动版镜像，进入系统后的**第一步操作**必须是同步官方软件包索引：

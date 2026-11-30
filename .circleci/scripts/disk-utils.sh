@@ -92,16 +92,36 @@ mount_virtual_filesystems() {
   for fs in proc sys dev run; do
     if ! mountpoint -q "$mount_dir/$fs"; then
       sudo mkdir -p "$mount_dir/$fs"
-      sudo mount --bind "/$fs" "$mount_dir/$fs"
+      if [ "$fs" = run ] && [ "${2:-}" = private-run ]; then
+        # 将 resolvconf 的租约记录限制在 chroot 内，卸载后自动清空。
+        sudo mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$mount_dir/run"
+      else
+        sudo mount --bind "/$fs" "$mount_dir/$fs"
+      fi
     fi
   done
 }
 
 umount_virtual_filesystems() {
   local mount_dir="$1"
+  local fs
   for fs in run dev sys proc; do
-    sudo umount "$mount_dir/$fs" 2>/dev/null || true
+    if mountpoint -q "$mount_dir/$fs"; then
+      sudo umount "$mount_dir/$fs" || return 1
+    fi
   done
+}
+
+# 检查完整挂载表，包含 rsync -x 识别不到的同设备绑定挂载。
+assert_tree_unmounted() {
+  findmnt --raw --noheadings --output TARGET |
+    awk -v tree="$1" '
+      $0 == tree || index($0, tree "/") == 1 {
+        print "暂存目录仍有挂载，终止复制: " $0 > "/dev/stderr"
+        busy = 1
+      }
+      END { exit busy }
+    '
 }
 
 # 初始化和清理
