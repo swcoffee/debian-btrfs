@@ -64,10 +64,12 @@ if [[ $1 == uefi ]]; then test -d /sys/firmware/efi; else test ! -d /sys/firmwar
 test "$(LC_ALL=C passwd -S root | cut -d' ' -f2)" = L
 GUEST
 
+echo "$firmware: 已通过 cloud-init 注入的密钥登录 root，已确认 Btrfs 根子卷和固件类型"
+
 # 在一次性快照内调用 Debian 控制台 login 使用的 PAM 服务。
-"${ssh_cmd[@]}" 'cat > /run/ci-pamtester && chmod 0700 /run/ci-pamtester' < "$(command -v pamtester)"
+"${ssh_cmd[@]}" 'cat > /usr/local/sbin/ci-pamtester && chmod 0700 /usr/local/sbin/ci-pamtester' < "$(command -v pamtester)"
 "${ssh_cmd[@]}" 'bash -se' <<'GUEST'
-if output=$(printf '\n' | LC_ALL=C /run/ci-pamtester -I tty=tty1 login root authenticate 2>&1); then
+if output=$(printf '\n' | LC_ALL=C /usr/local/sbin/ci-pamtester -I tty=tty1 login root authenticate 2>&1); then
   echo '控制台 PAM 接受了 root 空密码' >&2
   exit 1
 fi
