@@ -1,0 +1,122 @@
+
+name: Build and Release Debian Btrfs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-btrfs-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        boot_mode: [bios, bios-uefi]
+
+    env:
+      DEBIAN_RELEASE: trixie
+      BOOT_MODE: ${{ matrix.boot_mode }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-yaml
+          sudo modprobe loop
+          sudo modprobe btrfs
+
+      - name: Build Debian Btrfs image
+        run: |
+          python3 <<'PY'
+          import os
+          import yaml
+          import subprocess
+
+          with open(".circleci/config.yml") as f:
+              config = yaml.safe_load(f)
+
+          steps = config["jobs"]["build-debian-btrfs-image"]["steps"]
+
+          for step in steps:
+              if not isinstance(step, dict) or "run" not in step:
+                  continue
+
+              task = step["run"]
+              name = task["name"]
+
+              if name == "上传到 GitHub Release":
+                  break
+
+              command = task["command"]
+              command = command.replace(
+                  "<< parameters.debian_release >>",
+                  os.environ["DEBIAN_RELEASE"]
+              )
+              command = command.replace(
+                  "<< parameters.boot_mode >>",
+                  os.environ["BOOT_MODE"]
+              )
+              command = command.replace("\\<<", "<<")
+
+              print(f"Running: {name}", flush=True)
+              subprocess.run(
+                  ["bash", "-eo", "pipefail", "-c", command],
+                  check=True
+              )
+          PY
+
+      - name: Verify image
+        run: |
+          qemu-img check \
+            debian-trixie-btrfs-${BOOT_MODE}-latest.qcow2
+
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: debian-${{ matrix.boot_mode }}
+          path: "*.qcow2"
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-22.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download images
+        uses: actions/download-artifact@v4
+        with:
+          pattern: debian-*
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v-trixie-$(date -u +%Y.%m.%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          gh release create "$TAG" release/*.qcow2 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Debian 13 Btrfs $(date -u +%Y-%m-%d)" \
+            --notes "Automatically rebuilt Debian 13 Btrfs cloud images." \
+            --latest
