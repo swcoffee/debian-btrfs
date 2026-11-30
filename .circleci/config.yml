@@ -34,7 +34,7 @@ jobs:
             sudo chmod +x /usr/sbin/policy-rc.d
             export DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
             sudo apt update
-            sudo apt install -y debootstrap btrfs-progs qemu-utils util-linux curl rsync parted kpartx dosfstools qemu-system-x86 ovmf genisoimage openssh-client pamtester
+            sudo apt install -y debootstrap btrfs-progs qemu-utils util-linux curl rsync parted kpartx dosfstools
             chmod +x .circleci/scripts/disk-utils.sh
 
       - run:
@@ -235,6 +235,7 @@ jobs:
           name: 验证镜像启动及 root 登录
           command: |
             set -euo pipefail
+            sudo apt-get install -y qemu-system-x86 ovmf genisoimage openssh-client pamtester
             RELEASE=<< parameters.debian_release >>
             BOOT_MODE=<< parameters.boot_mode >>
             IMAGE="debian-${RELEASE}-btrfs-${BOOT_MODE}-latest.qcow2"

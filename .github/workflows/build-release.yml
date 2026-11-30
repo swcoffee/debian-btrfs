@@ -57,7 +57,7 @@ jobs:
               task = step["run"]
               name = task["name"]
 
-              if name == "上传到 GitHub Release":
+              if name in ("验证镜像启动及 root 登录", "上传到 GitHub Release"):
                   break
 
               command = task["command"]
@@ -93,8 +93,43 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  release:
+  boot-test:
     needs: build
+    runs-on: ubuntu-22.04
+    name: Boot ${{ matrix.image }} with ${{ matrix.firmware }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: bios
+            firmware: bios
+          - image: bios-uefi
+            firmware: bios
+          - image: bios-uefi
+            firmware: uefi
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: debian-${{ matrix.image }}
+          path: images
+
+      - name: Install boot test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf genisoimage openssh-client pamtester
+
+      - name: Verify boot and root login
+        env:
+          IMAGE: images/debian-trixie-btrfs-${{ matrix.image }}-latest.qcow2
+          FIRMWARE: ${{ matrix.firmware }}
+        run: bash .circleci/scripts/check-boot.sh "$IMAGE" "$FIRMWARE"
+
+  release:
+    needs: boot-test
     runs-on: ubuntu-22.04
 
     permissions:
