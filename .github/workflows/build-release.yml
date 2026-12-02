@@ -3,6 +3,11 @@ name: Build and Release Debian Btrfs
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_reboot:
+        description: 重启虚拟机并再次验证 BBR 和 fq
+        type: boolean
+        default: false
   schedule:
     - cron: '17 3 * * 1'
 
@@ -126,6 +131,7 @@ jobs:
         env:
           IMAGE: images/debian-trixie-btrfs-${{ matrix.image }}-latest.qcow2
           FIRMWARE: ${{ matrix.firmware }}
+          VERIFY_REBOOT: ${{ inputs.verify_reboot && 'true' || 'false' }}
         run: bash .circleci/scripts/check-boot.sh "$IMAGE" "$FIRMWARE"
 
   release:

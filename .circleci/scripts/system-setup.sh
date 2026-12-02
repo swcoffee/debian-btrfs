@@ -17,6 +17,14 @@ apt-get -y -o DPkg::Options::='--force-confdef' -o DPkg::Options::='--force-conf
   wget iproute2 ifupdown isc-dhcp-client resolvconf python3-requests ca-certificates \
   ${GRUB_PKGS} ${EXTRA_PKGS}
 
+# 每次启动时先加载网络模块，再由 systemd-sysctl 应用默认值。
+mkdir -p /etc/modules-load.d /etc/sysctl.d
+printf '%s\n' tcp_bbr sch_fq > /etc/modules-load.d/bbr.conf
+cat > /etc/sysctl.d/90-bbr.conf <<'EOF'
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+EOF
+
 # 配置 locale
 sed -i '/en_US.UTF-8 UTF-8/s/^# //g' /etc/locale.gen
 locale-gen en_US.UTF-8

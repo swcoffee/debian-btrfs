@@ -71,6 +71,8 @@ ssh_authorized_keys:
 
 默认用户 `root`。
 
+每次开机后，新建 TCP 连接默认使用 BBR，默认队列规则为 `fq`。使用本版镜像重建的抢占式实例也会应用这两个默认值。可运行 `sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc` 查看当前设置。
+
 DNS 默认采用 DHCP 下发的地址或静态接口配置中的 `dns-nameservers`。两者都没有提供 DNS 时，镜像依次使用 `1.0.0.1`、`8.8.4.4` 和 `2606:4700:4700::1001`，并应用 `options timeout:1 attempts:2`。收到接口提供的 DNS 后，系统自动移除这组备用地址。
 
 > **💡 提示：** 首次通过 SSH 密钥登录后，建议执行 `passwd` 为 `root` 设置密码，以便后续通过阿里云 VNC 控制台管理。

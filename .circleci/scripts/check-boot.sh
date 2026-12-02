@@ -25,10 +25,11 @@ genisoimage -quiet -output "$work/seed.iso" -volid cidata -joliet -rock \
 accel=tcg
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
 args=(-machine pc -accel "$accel" -m 768 -smp 2 -display none -monitor none
-      -serial "file:$work/serial.log" -no-reboot -boot order=c
+      -serial "file:$work/serial.log" -boot order=c
       -drive "file=$image,format=qcow2,if=virtio,snapshot=on"
       -drive "file=$work/seed.iso,format=raw,if=virtio,readonly=on"
       -nic user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:2222-:22)
+if [[ ${VERIFY_REBOOT:-false} != true ]]; then args+=(-no-reboot); fi
 case "$firmware" in
   bios) ;;
   uefi)
@@ -45,15 +46,41 @@ ssh_cmd=(ssh -F /dev/null -p 2222 -i "$work/key" -o IdentitiesOnly=yes
          -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=5
          -o ServerAliveCountMax=2 -o StrictHostKeyChecking=accept-new
          -o "UserKnownHostsFile=$work/known_hosts" root@127.0.0.1)
-deadline=$((SECONDS + 420))
-until "${ssh_cmd[@]}" true </dev/null 2>"$work/ssh.log"; do
-  if ! kill -0 "$vm_pid" 2>/dev/null || (( SECONDS >= deadline )); then
-    cat "$work/ssh.log" >&2
-    tail -n 60 "$work/serial.log" >&2 || true
-    exit 1
-  fi
-  sleep 3
-done
+wait_for_boot() {
+  local previous_id=${1:-} boot_id deadline=$((SECONDS + 420))
+  while kill -0 "$vm_pid" 2>/dev/null && (( SECONDS < deadline )); do
+    if boot_id=$("${ssh_cmd[@]}" cat /proc/sys/kernel/random/boot_id </dev/null 2>"$work/ssh.log") &&
+       [[ -n "$boot_id" && "$boot_id" != "$previous_id" ]]; then
+      echo "$boot_id"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "等待 $firmware 启动并通过 SSH 获取新的 boot ID 失败" >&2
+  cat "$work/ssh.log" >&2
+  tail -n 60 "$work/serial.log" >&2 || true
+  return 1
+}
+
+check_bbr() {
+  "${ssh_cmd[@]}" python3 - <<'GUEST'
+from pathlib import Path
+import socket
+
+cc = Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip()
+qdisc = Path("/proc/sys/net/core/default_qdisc").read_text().strip()
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    algorithm = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, 16)
+socket_cc = algorithm.split(b"\0", 1)[0].decode()
+print(f"tcp_congestion_control={cc} default_qdisc={qdisc} new_tcp_socket={socket_cc}")
+if (cc, qdisc, socket_cc) != ("bbr", "fq", "bbr"):
+    raise SystemExit("BBR/fq 默认值未生效")
+GUEST
+}
+
+first_boot_id=$(wait_for_boot)
+echo "$firmware 首次启动 boot_id=$first_boot_id"
+check_bbr
 
 # 通过已注入的密钥检查实际根分区、固件和密码状态。
 "${ssh_cmd[@]}" "bash -se -- $firmware" <<'GUEST'
@@ -76,3 +103,10 @@ fi
 grep -Fqi 'Authentication failure' <<< "$output" || { echo "$output" >&2; exit 1; }
 GUEST
 echo "$firmware: 已验证 Btrfs 根分区、root 密钥登录和控制台空密码拒绝"
+
+if [[ ${VERIFY_REBOOT:-false} == true ]]; then
+  "${ssh_cmd[@]}" 'systemd-run --quiet --on-active=2s /usr/bin/systemctl reboot'
+  second_boot_id=$(wait_for_boot "$first_boot_id")
+  echo "$firmware 重启后 boot_id=$second_boot_id"
+  check_bbr
+fi
