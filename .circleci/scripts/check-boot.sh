@@ -87,6 +87,9 @@ check_bbr
 test "$(id -u)" = 0
 test "$(findmnt -n -o FSTYPE /)" = btrfs
 test "$(findmnt -n -o FSROOT /)" = /@
+root_opts=$(findmnt --kernel -n -o OPTIONS --mountpoint /)
+echo "$1 根分区实际挂载选项 $root_opts"
+[[ ",$root_opts," == *,compress-force=zstd:3,* ]] || { echo '根分区需要 compress-force=zstd:3' >&2; exit 1; }
 if [[ $1 == uefi ]]; then test -d /sys/firmware/efi; else test ! -d /sys/firmware/efi; fi
 test "$(LC_ALL=C passwd -S root | cut -d' ' -f2)" = L
 GUEST

@@ -135,6 +135,9 @@ jobs:
 
             # 挂载根分区
             mount_root_filesystem "$MOUNT_DIR"
+            build_opts=$(findmnt --kernel -n -o OPTIONS --mountpoint "$MOUNT_DIR")
+            echo "构建根分区实际挂载选项 $build_opts"
+            [[ ",$build_opts," == *,compress-force=zstd:9,* ]]
 
             # 复制系统文件
             sudo rsync -aHAX --one-file-system --numeric-ids --sparse --delete "$DEBOOT_DIR"/ "$MOUNT_DIR"/
@@ -155,7 +158,7 @@ jobs:
 
             # 配置 fstab
             NEW_UUID=$(sudo blkid -s UUID -o value "$ROOT_DEV")
-            echo "UUID=$NEW_UUID / btrfs $BTRFS_MOUNT_OPTS 0 0" | \
+            echo "UUID=$NEW_UUID / btrfs $BTRFS_RUNTIME_MOUNT_OPTS 0 0" | \
               sudo tee "$MOUNT_DIR/etc/fstab" > /dev/null
 
             if has_valid_efi_dev; then
