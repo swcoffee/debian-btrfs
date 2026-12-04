@@ -34,7 +34,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -89,7 +89,7 @@ jobs:
             debian-trixie-btrfs-${BOOT_MODE}-latest.qcow2
 
       - name: Upload images
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: debian-${{ matrix.boot_mode }}
           path: "*.qcow2"
@@ -114,10 +114,10 @@ jobs:
           - image: bios-uefi
             firmware: uefi
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: debian-${{ matrix.image }}
           path: images
@@ -143,7 +143,7 @@ jobs:
 
     steps:
       - name: Download images
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: debian-*
           path: release
