@@ -23,9 +23,15 @@ EOF
 apt-get update
 apt-get -y -o DPkg::Options::='--force-confdef' -o DPkg::Options::='--force-confold' install \
   cloud-init openssh-server locales tzdata linux-image-cloud-amd64 initramfs-tools dosfstools \
-  btrfs-progs e2fsprogs \
+  btrfs-progs e2fsprogs systemd-zram-generator \
   wget iproute2 ifupdown isc-dhcp-client resolvconf python3-requests ca-certificates \
   ${GRUB_PKGS} ${EXTRA_PKGS}
+
+cat > /etc/systemd/zram-generator.conf <<'EOF'
+[zram0]
+zram-size = min(ram / 2, 256)
+compression-algorithm = lz4
+EOF
 
 # 每次启动时先加载网络模块，再由 systemd-sysctl 应用默认值。
 mkdir -p /etc/modules-load.d /etc/sysctl.d
