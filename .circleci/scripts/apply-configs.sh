@@ -21,16 +21,9 @@ packages:
   - btrfs-compsize
   - unattended-upgrades
   - net-tools
-  - nano
   - htop
   - curl
-  - dialog
-  - perl
-  - rsync
-  - lsof
-  - tree
   - vim
-  - screen
   - tmux
 
 write_files:
