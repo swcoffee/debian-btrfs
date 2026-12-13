@@ -169,8 +169,8 @@ jobs:
 
             sudo cat "$MOUNT_DIR/etc/fstab"
 
-            # 清理日志和缓存
-            sudo rm -rf "$MOUNT_DIR/var/log/"* "$MOUNT_DIR/var/cache/"* "$MOUNT_DIR/tmp/"* || true
+            # 缓存只清理 APT，保留 /var/cache/debconf/ 中的软件包配置。
+            sudo rm -rf "$MOUNT_DIR/var/log/"* "$MOUNT_DIR/var/cache/apt/"* "$MOUNT_DIR/tmp/"* || true
             sudo rm -f "$MOUNT_DIR/usr/sbin/policy-rc.d" || true
 
             # 卸载文件系统

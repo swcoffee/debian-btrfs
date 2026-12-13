@@ -33,6 +33,12 @@ zram-size = min(ram / 2, 256)
 compression-algorithm = lz4
 EOF
 
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/99-limit.conf <<'EOF'
+[Journal]
+SystemMaxUse=16M
+EOF
+
 # 每次启动时先加载网络模块，再由 systemd-sysctl 应用默认值。
 mkdir -p /etc/modules-load.d /etc/sysctl.d
 printf '%s\n' tcp_bbr sch_fq > /etc/modules-load.d/bbr.conf
