@@ -47,10 +47,8 @@ net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 EOF
 
-# 配置 locale
-sed -i '/en_US.UTF-8 UTF-8/s/^# //g' /etc/locale.gen
-locale-gen en_US.UTF-8
-update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+# 使用 Debian 自带的 C.UTF-8，升级 locales 时无需重新编译语言环境。
+update-locale --reset LANG=C.UTF-8
 
 passwd -l root
 grep -q "^GRUB_TIMEOUT=" /etc/default/grub && sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/' /etc/default/grub || echo 'GRUB_TIMEOUT=1' >> /etc/default/grub
@@ -58,7 +56,20 @@ grep -q "^GRUB_TIMEOUT_STYLE=" /etc/default/grub && sed -i 's/^GRUB_TIMEOUT_STYL
 sed -i '/GRUB_RECORDFAIL_TIMEOUT/d' /etc/default/grub; echo 'GRUB_RECORDFAIL_TIMEOUT=0' >> /etc/default/grub
 
 sed -i "s/^#[[:space:]]*\(umask\|export LS_OPTIONS\|eval\|alias ls\|alias ll\|alias l=\)/\1/" ~/.bashrc && source ~/.bashrc
-printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Remove-Unused-Dependencies "true";\nUnattended-Upgrade::Remove-Unused-Kernel-Packages "true";\n' > /etc/apt/apt.conf.d/99unattended-upgrades
+cat > /etc/apt/apt.conf.d/99unattended-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+
+// APT 会合并列表，先清除两种来源配置，再只允许当前发行版的安全更新。
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+EOF
 mkdir -p /etc/systemd/system/apt-daily.timer.d
 printf "[Timer]\nOnCalendar=\nOnCalendar=*-*-* 01:50:00\nRandomizedDelaySec=5m\nPersistent=true\n" > /etc/systemd/system/apt-daily.timer.d/override.conf
 mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d
