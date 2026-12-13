@@ -39,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml
+          sudo apt-get install -y python3-yaml jq zstd
           sudo modprobe loop
           sudo modprobe btrfs
 
@@ -85,14 +85,42 @@ jobs:
 
       - name: Verify image
         run: |
-          qemu-img check \
-            debian-trixie-btrfs-${BOOT_MODE}-latest.qcow2
+          set -euo pipefail
+          raw="debian-${DEBIAN_RELEASE}-btrfs.img"
+          prefix="debian-${DEBIAN_RELEASE}-btrfs-${BOOT_MODE}"
+          qcow2="${prefix}-latest.qcow2"
+          dd_image="${prefix}-latest.img.zst"
+
+          qemu-img check "$qcow2"
+          # qemu-img compare 默认允许末尾补零，单独核对虚拟磁盘大小。
+          size=$(qemu-img info -f qcow2 --output=json "$qcow2" | jq -er '."virtual-size"')
+          test "$(wc -c < "$raw")" -eq "$size" || { echo "RAW 与 QCOW2 容量不一致" >&2; exit 1; }
+          qemu-img compare -f raw -F qcow2 "$raw" "$qcow2"
+          zstd -q -3 -T0 "$raw" -o "$dd_image"
+          zstd -qdc "$dd_image" | cmp - "$raw"
+
+          hash=$(sha256sum "$qcow2" | cut -c1-8)
+          versioned="${prefix}-${hash}.qcow2"
+          cmp "$versioned" "$qcow2"
+          sha256sum "$versioned" "$qcow2" "$dd_image" > "SHA256SUMS-${BOOT_MODE}"
 
       - name: Upload images
         uses: actions/upload-artifact@v7
         with:
           name: debian-${{ matrix.boot_mode }}
           path: "*.qcow2"
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload DD image and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: debian-dd-${{ matrix.boot_mode }}
+          path: |
+            *.img.zst
+            SHA256SUMS-${{ matrix.boot_mode }}
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -149,13 +177,21 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Verify release checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          cat SHA256SUMS-bios SHA256SUMS-bios-uefi > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 6
+          sha256sum -c SHA256SUMS
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v-trixie-$(date -u +%Y.%m.%d)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
-          gh release create "$TAG" release/*.qcow2 \
+          gh release create "$TAG" release/*.qcow2 release/*.img.zst release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Debian 13 Btrfs $(date -u +%Y-%m-%d)" \

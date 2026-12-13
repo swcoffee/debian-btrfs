@@ -1,6 +1,6 @@
 # Debian Btrfs 极简滚动镜像
 
-基于 Debian 官方源制作，采用 `debootstrap --variant=minbase` 纯手工精简。这是一款专为阿里云等云平台设计的极简 qcow2 镜像，具备极致压缩、原生安全、全能引导等特性，并随官方源持续滚动更新。
+基于 Debian 官方源制作，采用 `debootstrap --variant=minbase` 精简构建。提供用于阿里云等云平台导入的 QCOW2 镜像，以及用于 VPS 整盘重装的 Zstandard 压缩 RAW 镜像（`.img.zst`）。
 
 ---
 
@@ -39,8 +39,71 @@
 
 [**👉 点击前往 Releases 页面查看全部版本**](https://github.com/swcoffee/debian-btrfs/releases)
 
-- [**📦 直接下载最新 BIOS 镜像**](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-latest.qcow2)
-- [**📦 直接下载最新 UEFI 镜像**](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-uefi-latest.qcow2)
+| 引导模式 | 云平台导入 | reinstall 整盘写入 |
+|---|---|---|
+| BIOS（MBR） | [BIOS QCOW2](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-latest.qcow2) | [BIOS .img.zst](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-latest.img.zst) |
+| BIOS + UEFI（GPT） | [双模式 QCOW2](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-uefi-latest.qcow2) | [双模式 .img.zst](https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-bios-uefi-latest.img.zst) |
+
+同一行的两个文件来自同一份 1 GiB 整盘镜像。发布前会校验虚拟磁盘大小，比较 RAW 与 QCOW2 的内容，并将 `.img.zst` 解压后与 RAW 逐字节比对。
+
+手动下载时，请从**同一次发布**取得镜像和 [SHA256SUMS](https://github.com/swcoffee/debian-btrfs/releases/latest/download/SHA256SUMS)。在仅放有待校验文件和清单的目录中，用 Linux 执行 `sha256sum --ignore-missing -c SHA256SUMS`，确认目标文件显示 `OK`。清单包含 4 个 QCOW2 文件名和 2 个 `.img.zst` 文件名。
+
+---
+
+## 用 reinstall 一键 DD 并注入 SSH 公钥
+
+> [!CAUTION]
+> **DD 会清空目标硬盘上的所有分区。** 先备份，核对目标盘，确认能使用云控制台或救援模式。以下示例适用于 x86_64、512 字节逻辑扇区、系统盘至少 1 GiB（1,073,741,824 字节）的 Linux VPS，假设只有一张网卡，重装后 MAC 地址不变，通过 DHCPv4 联网。可先用 `lsblk -bd -o NAME,SIZE,LOG-SEC,MODEL` 查看磁盘。
+
+使用 [bin456789/reinstall 的 DD 模式](https://github.com/bin456789/reinstall#功能-2-dd-raw-镜像到硬盘)时，请传入表中的 **`.img.zst` 直链**，脚本会自动解压。镜像锁定了 root 密码。DD 模式的 `--ssh-key` 和 `--password` 只用于安装环境，新系统通过 `--cloud-data` 里的公钥登录。
+
+**1. 在自己的电脑上**，把 `VPS_IP` 换成目标地址，上传一把已有的 SSH **公钥**。私钥留在本机。
+
+```bash
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+scp ~/.ssh/id_ed25519.pub root@VPS_IP:/root/dd-login.pub
+```
+
+**2. 在待重装的 VPS 上**，以 root 身份核对公钥指纹和引导模式，下载并检查安装脚本。
+
+```bash
+ssh-keygen -lf /root/dd-login.pub
+if [ -d /sys/firmware/efi ]; then echo UEFI; else echo BIOS; fi
+ip -4 route show default
+curl -fL https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh -o /root/reinstall.sh
+```
+
+**3. 确认指纹一致后**，在 VPS 上执行下面的命令。默认选择双模式镜像。仅支持传统 BIOS/MBR 的机器请将 `mode=bios-uefi` 改为 `mode=bios`。
+
+> 使用 `--cloud-data` 后，脚本会将 cloud-init 数据源限制为 NoCloud 和 None。示例按当前默认路由的网卡 MAC 配置 DHCPv4，避免在没有 DHCPv6 的网络上等待超时。**使用静态 IP、多网卡或依赖 IPv6 时请勿直接照抄**。按服务商要求准备 [network-config](https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html)，将下方从 `iface=` 到 `EOF` 的网络配置段替换为 `cp /root/network-config "$seed/network-config"`。
+
+```bash
+(
+  set -eu
+  umask 077
+  mode=bios-uefi
+  url="https://github.com/swcoffee/debian-btrfs/releases/latest/download/debian-trixie-btrfs-${mode}-latest.img.zst"
+  key=$(awk 'NF {print $1, $2; n++} END {exit n != 1}' /root/dd-login.pub)
+  printf '%s\n' "$key" | ssh-keygen -lf -
+  seed=$(mktemp -d /root/dd-seed.XXXXXXXX)
+  printf 'instance-id: debian-btrfs-%s\n' "$(date +%s)" > "$seed/meta-data"
+  printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$key" > "$seed/user-data"
+  iface=$(ip -4 route show default | awk '{for (i=1; i<NF; i++) if ($i=="dev") print $(i+1)}')
+  mac=$(cat "/sys/class/net/$iface/address")
+  cat > "$seed/network-config" <<EOF
+version: 2
+ethernets:
+  eth0:
+    match:
+      macaddress: "$mac"
+    dhcp4: true
+    dhcp6: false
+EOF
+  bash /root/reinstall.sh dd --img "$url" --cloud-data "$seed"
+)
+```
+
+核对脚本显示的目标盘和下载地址，确认无误后按提示重启。重装完成后，先通过控制台核对新系统的 SSH 主机密钥指纹，再在自己的电脑上运行 `ssh -i ~/.ssh/id_ed25519 root@VPS_IP`。
 
 ---
 
