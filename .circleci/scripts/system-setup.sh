@@ -27,6 +27,9 @@ apt-get -y -o DPkg::Options::='--force-confdef' -o DPkg::Options::='--force-conf
   wget iproute2 ifupdown isc-dhcp-client resolvconf python3-requests ca-certificates \
   ${GRUB_PKGS} ${EXTRA_PKGS}
 
+# 单独安装，避免 cron 的推荐依赖引入邮件服务器。
+apt-get -y --no-install-recommends install iputils-ping cron
+
 cat > /etc/systemd/zram-generator.conf <<'EOF'
 [zram0]
 zram-size = min(ram / 2, 256)
